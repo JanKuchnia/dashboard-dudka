@@ -953,6 +953,32 @@ create policy "Zespół: zdjęcia poprawek" on storage.objects
   for select to authenticated
   using (bucket_id = 'change-uploads' and public.is_team_member());
 
+-- Zapytania z formularza kontaktowego jetsites.pl trafiają tu jako lead.
+-- Anon może tylko wywołać tę funkcję (nie czyta tabel).
+create or replace function public.submit_inquiry(
+  p_name text, p_phone text, p_email text, p_note text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if length(trim(coalesce(p_name, ''))) = 0 or length(trim(coalesce(p_phone, ''))) = 0 then
+    raise exception 'Imię i telefon są wymagane';
+  end if;
+  if (select count(*) from public.leads
+       where source = 'jetsites_site' and created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'Za dużo zgłoszeń';
+  end if;
+  insert into public.leads (company_name, phone, status, source, notes)
+  values (left(trim(p_name), 120), left(trim(p_phone), 30), 'NOWY', 'jetsites_site',
+          left(concat_ws(E'\n', 'Z formularza na stronie', nullif(trim(p_email), ''), p_note), 4000));
+end;
+$$;
+revoke execute on function public.submit_inquiry(text, text, text, text) from public;
+grant  execute on function public.submit_inquiry(text, text, text, text) to anon;
+
 -- =====================================================================
 --  KONIEC. Po uruchomieniu powinien pojawić się komunikat
 --  „Success. No rows returned”.
